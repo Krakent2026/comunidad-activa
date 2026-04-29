@@ -13,6 +13,8 @@ const items = [
   { href: '/ayuda', label: 'Ayuda vecinal', icon: '🤝' },
   { href: '/incidencias', label: 'Incidencias', icon: '🛠️' },
   { href: '/calendario', label: 'Calendario', icon: '📅' },
+  { href: '/votaciones', label: 'Votaciones', icon: '🗳️' },
+  { href: '/gobernanza', label: 'Gobernanza', icon: '👑' },
   { href: '/documentos', label: 'Documentos', icon: '📁' },
   { href: '/directorio', label: 'Directorio', icon: '📞' },
   { href: '/finanzas', label: 'Finanzas', icon: '💶' },
