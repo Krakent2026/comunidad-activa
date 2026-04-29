@@ -1,0 +1,440 @@
+// Prisma schema – Fase I MVP ComunidadActiva
+// Datasource SQLite para desarrollo. En prod cambiar provider a "postgresql".
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Enums (como String para SQLite) ----------
+// RolGlobal: SUPERADMIN | ADMIN_FINCAS | USUARIO
+// RolComunidad: PRESIDENTE | VICEPRESIDENTE | SECRETARIO | TESORERO | PROPIETARIO | INQUILINO | INVITADO
+// EstadoIncidencia: PENDIENTE | APROBADA | RECHAZADA | EN_CURSO | RESUELTA | CERRADA
+// CategoriaIncidencia: FONTANERIA | ELECTRICIDAD | ASCENSOR | LIMPIEZA | JARDINERIA | RUIDOS | SEGURIDAD | OTROS
+// TipoMovimiento: INGRESO | GASTO
+// EstadoCuota: PENDIENTE | PAGADA | VENCIDA | CONDONADA
+// OrigenCuota: ORDINARIA | DERRAMA
+
+model Usuario {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  nombre        String
+  telefono      String?
+  passwordHash  String
+  rolGlobal     String   @default("USUARIO")
+  createdAt     DateTime @default(now())
+
+  miembros      MiembroComunidad[]
+  incidencias   Incidencia[]       @relation("IncidenciaCreador")
+  documentosSubidos Documento[]    @relation("DocSubidoPor")
+  notificaciones Notificacion[]
+  movimientosRegistrados Movimiento[] @relation("MovRegistradoPor")
+
+  // Fase II
+  foroHilos          ForoHilo[]          @relation("ForoAutor")
+  foroRespuestas     ForoRespuesta[]     @relation("ForoRespuestaAutor")
+  tablonAvisos       TablonAviso[]       @relation("TablonAutor")
+  tablonLecturas     TablonLectura[]
+  eventosOrganizados Evento[]            @relation("EventoOrganizador")
+  eventosRsvp        EventoRSVP[]
+  eventoAportaciones EventoAportacion[]
+  conversaciones     ConversacionParticipante[]
+  mensajes           Mensaje[]
+  ayudasSolicitadas  AyudaPeticion[]     @relation("AyudaSolicitante")
+  ayudasOfrecidas    AyudaOfrecimiento[] @relation("AyudaVoluntario")
+  agradecimientosDe   Agradecimiento[]   @relation("AgradeceDe")
+  agradecimientosPara Agradecimiento[]   @relation("AgradecePara")
+}
+
+model Comunidad {
+  id          String   @id @default(cuid())
+  nombre      String
+  cif         String?
+  direccion   String
+  ciudad      String
+  cp          String
+  createdAt   DateTime @default(now())
+
+  viviendas   Vivienda[]
+  miembros   MiembroComunidad[]
+  incidencias Incidencia[]
+  reuniones   Reunion[]
+  documentos  Documento[]
+  contactos   Contacto[]
+  derramas    Derrama[]
+  cuotas      Cuota[]
+  cuenta      CuentaComunidad?
+
+  // Fase II
+  foroHilos      ForoHilo[]
+  tablonAvisos   TablonAviso[]
+  eventos        Evento[]
+  conversaciones Conversacion[]
+  ayudas         AyudaPeticion[]
+  agradecimientos Agradecimiento[]
+}
+
+model Vivienda {
+  id           String   @id @default(cuid())
+  comunidadId  String
+  comunidad    Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  identificador String   // p.ej. "1ºA", "Bajo B"
+  portal       String?
+  planta       String?
+  coeficiente  Float    @default(1.0) // % de participación
+
+  miembros     MiembroComunidad[]
+  cuotas       Cuota[]
+
+  @@unique([comunidadId, identificador])
+}
+
+// Enlace usuario-comunidad-vivienda con su rol
+model MiembroComunidad {
+  id           String   @id @default(cuid())
+  usuarioId    String
+  comunidadId  String
+  viviendaId   String?
+  rol          String   @default("PROPIETARIO")
+  aprobado     Boolean  @default(false) // requiere aprobación del presidente
+  createdAt    DateTime @default(now())
+
+  usuario      Usuario   @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  comunidad    Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  vivienda     Vivienda? @relation(fields: [viviendaId], references: [id])
+
+  @@unique([usuarioId, comunidadId])
+}
+
+model Incidencia {
+  id          String   @id @default(cuid())
+  comunidadId String
+  creadorId   String
+  categoria   String
+  titulo      String
+  descripcion String
+  ubicacion   String?
+  estado      String   @default("PENDIENTE")
+  motivoRechazo String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  comunidad   Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  creador     Usuario   @relation("IncidenciaCreador", fields: [creadorId], references: [id])
+}
+
+model Reunion {
+  id           String   @id @default(cuid())
+  comunidadId  String
+  titulo       String
+  tipo         String   @default("ORDINARIA") // ORDINARIA | EXTRAORDINARIA
+  fechaInicio  DateTime
+  fechaFin     DateTime
+  lugar        String
+  ordenDelDia  String   // texto plano (lista por líneas)
+  createdAt    DateTime @default(now())
+
+  comunidad    Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+}
+
+model Documento {
+  id           String   @id @default(cuid())
+  comunidadId  String
+  subidoPorId  String
+  titulo       String
+  categoria    String   // ACTA | ESTATUTOS | CONTRATO | SEGURO | OTROS
+  filename     String
+  mimeType     String
+  size         Int
+  storedPath   String   // ruta en /public/uploads
+  createdAt    DateTime @default(now())
+
+  comunidad    Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  subidoPor    Usuario   @relation("DocSubidoPor", fields: [subidoPorId], references: [id])
+}
+
+model Contacto {
+  id           String   @id @default(cuid())
+  comunidadId  String
+  nombre       String
+  rol          String   // PRESIDENTE | ADMINISTRADOR | CONSERJE | EMERGENCIA | PROVEEDOR | OTRO
+  telefono     String?
+  email        String?
+  notas        String?
+  createdAt    DateTime @default(now())
+
+  comunidad    Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+}
+
+// ---------- Finanzas (extendidas con derramas y saldo) ----------
+
+model CuentaComunidad {
+  id           String   @id @default(cuid())
+  comunidadId  String   @unique
+  iban         String?  // opcional, mostrado solo a junta
+  saldoInicial Float    @default(0)
+  createdAt    DateTime @default(now())
+
+  comunidad    Comunidad   @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  movimientos  Movimiento[]
+}
+
+model Movimiento {
+  id              String   @id @default(cuid())
+  cuentaId        String
+  registradoPorId String
+  tipo            String   // INGRESO | GASTO
+  concepto        String
+  importe         Float    // siempre positivo; tipo determina signo
+  fecha           DateTime
+  cuotaId         String?  // si concilia con una cuota
+  justificantePath String? // ruta a archivo subido
+  createdAt       DateTime @default(now())
+
+  cuenta          CuentaComunidad @relation(fields: [cuentaId], references: [id], onDelete: Cascade)
+  registradoPor   Usuario         @relation("MovRegistradoPor", fields: [registradoPorId], references: [id])
+  cuota           Cuota?          @relation(fields: [cuotaId], references: [id])
+}
+
+model Derrama {
+  id            String   @id @default(cuid())
+  comunidadId   String
+  titulo        String
+  descripcion   String?
+  importeTotal  Float
+  numPagos      Int      @default(1) // fraccionable
+  primerVencimiento DateTime
+  aprobadaEnActa String? // referencia textual al acta
+  createdAt     DateTime @default(now())
+
+  comunidad     Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  cuotas        Cuota[]
+}
+
+model Cuota {
+  id           String   @id @default(cuid())
+  comunidadId  String
+  viviendaId   String
+  derramaId    String?  // si origen=DERRAMA
+  origen       String   @default("ORDINARIA") // ORDINARIA | DERRAMA
+  concepto     String
+  importe      Float
+  fechaEmision DateTime
+  fechaVencimiento DateTime
+  estado       String   @default("PENDIENTE")
+  pagadaAt     DateTime?
+
+  comunidad    Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  vivienda     Vivienda  @relation(fields: [viviendaId], references: [id], onDelete: Cascade)
+  derrama      Derrama?  @relation(fields: [derramaId], references: [id])
+  movimientos  Movimiento[]
+}
+
+// ---------- Notificaciones in-app ----------
+
+model Notificacion {
+  id          String   @id @default(cuid())
+  usuarioId   String
+  titulo      String
+  mensaje     String
+  url         String?
+  leida       Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  usuario     Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@index([usuarioId, leida])
+}
+
+// ---------- Fase II — Vida vecinal ----------
+
+// Hilos de foro temático
+model ForoHilo {
+  id           String   @id @default(cuid())
+  comunidadId  String
+  autorId      String
+  titulo       String
+  categoria    String   // ANUNCIO | MERCADILLO | PERDIDOS | SUGERENCIA | GENERAL
+  contenido    String
+  fijado       Boolean  @default(false)
+  cerrado      Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  comunidad    Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  autor        Usuario   @relation("ForoAutor", fields: [autorId], references: [id])
+  respuestas   ForoRespuesta[]
+
+  @@index([comunidadId, createdAt])
+}
+
+model ForoRespuesta {
+  id          String   @id @default(cuid())
+  hiloId      String
+  autorId     String
+  contenido   String
+  createdAt   DateTime @default(now())
+
+  hilo        ForoHilo @relation(fields: [hiloId], references: [id], onDelete: Cascade)
+  autor       Usuario  @relation("ForoRespuestaAutor", fields: [autorId], references: [id])
+}
+
+// Tablón oficial (publicaciones de la junta con acuse de lectura)
+model TablonAviso {
+  id           String   @id @default(cuid())
+  comunidadId  String
+  autorId      String
+  titulo       String
+  contenido    String
+  importante   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  comunidad    Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  autor        Usuario   @relation("TablonAutor", fields: [autorId], references: [id])
+  lecturas     TablonLectura[]
+}
+
+model TablonLectura {
+  id         String   @id @default(cuid())
+  avisoId    String
+  usuarioId  String
+  leidoAt    DateTime @default(now())
+
+  aviso      TablonAviso @relation(fields: [avisoId], references: [id], onDelete: Cascade)
+  usuario    Usuario     @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@unique([avisoId, usuarioId])
+}
+
+// Eventos sociales con RSVP
+model Evento {
+  id           String   @id @default(cuid())
+  comunidadId  String
+  organizadorId String
+  titulo       String
+  descripcion  String
+  lugar        String
+  fechaInicio  DateTime
+  fechaFin     DateTime
+  capacidad    Int?     // null = ilimitado
+  createdAt    DateTime @default(now())
+
+  comunidad    Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  organizador  Usuario   @relation("EventoOrganizador", fields: [organizadorId], references: [id])
+  rsvps        EventoRSVP[]
+  aportaciones EventoAportacion[]
+}
+
+model EventoRSVP {
+  id         String   @id @default(cuid())
+  eventoId   String
+  usuarioId  String
+  estado     String   @default("CONFIRMADO") // CONFIRMADO | LISTA_ESPERA | NO_ASISTE
+  numAcomp   Int      @default(0)
+  createdAt  DateTime @default(now())
+
+  evento     Evento  @relation(fields: [eventoId], references: [id], onDelete: Cascade)
+  usuario    Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@unique([eventoId, usuarioId])
+}
+
+model EventoAportacion {
+  id         String   @id @default(cuid())
+  eventoId   String
+  usuarioId  String
+  descripcion String  // "trae tortilla", "altavoz"...
+  createdAt  DateTime @default(now())
+
+  evento     Evento  @relation(fields: [eventoId], references: [id], onDelete: Cascade)
+  usuario    Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+}
+
+// Chat 1-a-1 y de grupos
+model Conversacion {
+  id           String   @id @default(cuid())
+  comunidadId  String
+  titulo       String?  // si null → chat 1-a-1
+  esGrupo      Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  comunidad    Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  participantes ConversacionParticipante[]
+  mensajes     Mensaje[]
+}
+
+model ConversacionParticipante {
+  id              String   @id @default(cuid())
+  conversacionId  String
+  usuarioId       String
+  ultimaLecturaAt DateTime?
+  createdAt       DateTime @default(now())
+
+  conversacion    Conversacion @relation(fields: [conversacionId], references: [id], onDelete: Cascade)
+  usuario         Usuario      @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@unique([conversacionId, usuarioId])
+}
+
+model Mensaje {
+  id              String   @id @default(cuid())
+  conversacionId  String
+  autorId         String
+  contenido       String
+  createdAt       DateTime @default(now())
+
+  conversacion    Conversacion @relation(fields: [conversacionId], references: [id], onDelete: Cascade)
+  autor           Usuario      @relation(fields: [autorId], references: [id], onDelete: Cascade)
+
+  @@index([conversacionId, createdAt])
+}
+
+// Red de ayuda vecinal
+model AyudaPeticion {
+  id           String   @id @default(cuid())
+  comunidadId  String
+  solicitanteId String
+  categoria    String   // COMPRA | MASCOTA | REPARACION | COMPANIA | PAQUETE | OTROS
+  titulo       String
+  descripcion  String
+  estado       String   @default("ABIERTA") // ABIERTA | EN_CURSO | CERRADA
+  createdAt    DateTime @default(now())
+
+  comunidad    Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  solicitante  Usuario   @relation("AyudaSolicitante", fields: [solicitanteId], references: [id])
+  ofrecimientos AyudaOfrecimiento[]
+}
+
+model AyudaOfrecimiento {
+  id          String   @id @default(cuid())
+  peticionId  String
+  voluntarioId String
+  mensaje     String?
+  aceptado    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  peticion    AyudaPeticion @relation(fields: [peticionId], references: [id], onDelete: Cascade)
+  voluntario  Usuario       @relation("AyudaVoluntario", fields: [voluntarioId], references: [id])
+
+  @@unique([peticionId, voluntarioId])
+}
+
+// Karma (agradecimientos no monetarios)
+model Agradecimiento {
+  id           String   @id @default(cuid())
+  comunidadId  String
+  deUsuarioId  String
+  paraUsuarioId String
+  motivo       String
+  createdAt    DateTime @default(now())
+
+  comunidad    Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  deUsuario    Usuario   @relation("AgradeceDe", fields: [deUsuarioId], references: [id])
+  paraUsuario  Usuario   @relation("AgradecePara", fields: [paraUsuarioId], references: [id])
+
+  @@index([paraUsuarioId])
+}
