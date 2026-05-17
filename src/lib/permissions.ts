@@ -4,9 +4,30 @@ import { auth } from './auth';
 export type RolJunta = 'PRESIDENTE' | 'VICEPRESIDENTE' | 'SECRETARIO' | 'TESORERO';
 const JUNTA: RolJunta[] = ['PRESIDENTE', 'VICEPRESIDENTE', 'SECRETARIO', 'TESORERO'];
 
+// Cache en memoria para throttle de ultimaActividad (no escribir en BD en cada request)
+const lastTouch = new Map<string, number>();
+const TOUCH_INTERVAL_MS = 60_000; // 1 minuto
+
+async function touchUltimaActividad(userId: string) {
+  const now = Date.now();
+  const last = lastTouch.get(userId) ?? 0;
+  if (now - last < TOUCH_INTERVAL_MS) return;
+  lastTouch.set(userId, now);
+  try {
+    await prisma.usuario.update({
+      where: { id: userId },
+      data: { ultimaActividad: new Date(now) },
+    });
+  } catch {
+    // si el usuario fue eliminado o falla, ignoramos
+  }
+}
+
 export async function getSessionUser() {
   const s = await auth();
   if (!s?.user?.id) return null;
+  // marca presencia (no bloquea — fire-and-forget)
+  void touchUltimaActividad(s.user.id);
   return s.user;
 }
 

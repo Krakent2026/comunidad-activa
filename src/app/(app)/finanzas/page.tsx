@@ -6,7 +6,8 @@ import {
   registrarMovimientoAction, setSaldoInicialAction, emitirCuotaOrdinariaAction,
   crearDerramaAction, marcarCuotaPagadaAction,
 } from './actions';
-
+import Link from 'next/link';
+import { SuscripcionAppCard } from '@/components/suscripcion-app-card';
 const fmtEUR = (n: number) =>
   new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(n);
 
@@ -56,9 +57,56 @@ export default async function FinanzasPage() {
   const saldo = (cuenta?.saldoInicial ?? 0) +
     movimientos.reduce((a, mv) => a + (mv.tipo === 'INGRESO' ? mv.importe : -mv.importe), 0);
 
+  // KPIs financieros avanzados
+  const ingresos12m = movimientos.filter((mv) => mv.tipo === 'INGRESO').reduce((a, mv) => a + mv.importe, 0);
+  const gastos12m = movimientos.filter((mv) => mv.tipo === 'GASTO').reduce((a, mv) => a + mv.importe, 0);
+  const cuotasVencidasAgg = isJunta(m.rol)
+    ? await prisma.cuota.aggregate({
+        where: { comunidadId: cId, estado: { in: ['PENDIENTE', 'VENCIDA'] }, fechaVencimiento: { lt: new Date() } },
+        _sum: { importe: true },
+        _count: true,
+      })
+    : null;
+
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Finanzas</h1>
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <h1 className="text-2xl font-bold">Finanzas</h1>
+        <nav className="flex gap-2 text-sm">
+          {puedeGestionar && (
+            <>
+              <Link href="/finanzas/morosidad" className="btn-secondary text-xs">⚠️ Morosidad</Link>
+              <Link href="/finanzas/banca" className="btn-secondary text-xs">🏦 Banca PSD2</Link>
+              <a href="/finanzas/export" className="btn-secondary text-xs">⬇️ Exportar CSV</a>
+            </>
+          )}
+        </nav>
+      </div>
+
+      {/* DASHBOARD FINANCIERO AVANZADO */}
+      {isJunta(m.rol) && (
+        <section className="grid md:grid-cols-4 gap-3">
+          <div className="card">
+            <p className="text-xs uppercase text-slate-500">Saldo actual</p>
+            <p className="text-xl font-bold text-brand-700">{fmtEUR(saldo)}</p>
+          </div>
+          <div className="card">
+            <p className="text-xs uppercase text-slate-500">Ingresos (recientes)</p>
+            <p className="text-xl font-bold text-emerald-700">{fmtEUR(ingresos12m)}</p>
+          </div>
+          <div className="card">
+            <p className="text-xs uppercase text-slate-500">Gastos (recientes)</p>
+            <p className="text-xl font-bold text-red-700">{fmtEUR(gastos12m)}</p>
+          </div>
+          <div className="card">
+            <p className="text-xs uppercase text-slate-500">Morosidad acumulada</p>
+            <p className="text-xl font-bold text-orange-700">
+              {fmtEUR(cuotasVencidasAgg?._sum.importe ?? 0)}
+            </p>
+            <p className="text-[10px] text-slate-500">{cuotasVencidasAgg?._count ?? 0} cuota(s)</p>
+          </div>
+        </section>
+      )}
 
       {/* SALDO */}
       <section className="card">
@@ -169,11 +217,13 @@ export default async function FinanzasPage() {
         )}
       </section>
 
+      {/* SUSCRIPCIÓN APP (visible para junta) */}
+      {puedeGestionar && <SuscripcionAppCard comunidadId={cId} />}
+
       {/* CUOTAS ORDINARIAS - emisión */}
       {puedeGestionar && (
         <section className="card">
-          <h2 className="font-semibold mb-3">💶 Emitir cuota ordinaria</h2>
-          <form action={emitirCuotaOrdinariaAction} className="grid md:grid-cols-5 gap-2 items-end text-sm">
+          <h2 className="font-semibold mb-3">💶 Emitir cuota ordinaria</h2>          <form action={emitirCuotaOrdinariaAction} className="grid md:grid-cols-5 gap-2 items-end text-sm">
             <div className="md:col-span-2"><label className="label">Concepto</label><input className="input" name="concepto" required placeholder="Cuota mensual mayo" /></div>
             <div><label className="label">Total a repartir €</label><input className="input" name="importeBase" type="number" step="0.01" required /></div>
             <div>

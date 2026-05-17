@@ -27,6 +27,8 @@ model Usuario {
   passwordHash    String
   rolGlobal       String    @default("USUARIO")
   esSuperAdmin    Boolean   @default(false)
+  activo          Boolean   @default(true)
+  empresa         String?
   idioma          String    @default("es") // es | ca | en
   ultimaActividad DateTime?
   createdAt       DateTime  @default(now())
@@ -68,7 +70,11 @@ model Usuario {
   accesosQRGenerados AccesoQR[] @relation("AccesoCreador")
 
   // Admin
-  auditoriaLogs AuditoriaLog[]
+  auditoriaLogs    AuditoriaLog[]
+  comunidadesAdmin AdminComunidad[] @relation("AdminUsuario")
+  proveedoresAdmin Proveedor[]      @relation("AdminProveedor")
+  mensajesAdminEnviados   MensajeAdmin[] @relation("MensajeAdminAdmin")
+  mensajesAdminRecibidos  MensajeAdmin[] @relation("MensajeAdminUsuario")
 }
 
 model Comunidad {
@@ -76,8 +82,12 @@ model Comunidad {
   nombre    String
   cif       String?
   direccion String
-  ciudad    String
+  numero    String?
+  ciudad    String   // Municipio
+  provincia String   @default("")
+  pais      String   @default("España")
   cp        String
+  activa    Boolean  @default(true)
   createdAt DateTime @default(now())
 
   viviendas   Vivienda[]
@@ -120,6 +130,38 @@ model Comunidad {
   // Fase VI
   lecturasConsumo LecturaConsumo[]
   accesosQR       AccesoQR[]
+
+  // Admin de fincas
+  admins               AdminComunidad[]
+  proveedores          Proveedor[]
+  expedientesMorosidad ExpedienteMorosidad[]
+  mensajesAdmin        MensajeAdmin[]
+
+  // Facturación SaaS de la propia app
+  facturasApp FacturaApp[]
+}
+
+/// Factura de suscripción de la propia plataforma (SaaS), una por comunidad y periodo.
+/// Pagador: ADMIN_FINCAS (cargado a cuenta comunidad) → PRESIDENTE → PROPIETARIOS (split).
+model FacturaApp {
+  id               String    @id @default(cuid())
+  comunidadId      String
+  comunidad        Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  periodo          String    // "YYYY-MM"
+  importe          Float
+  estado           String    @default("PENDIENTE") // PENDIENTE | PAGADA | VENCIDA | ANULADA
+  pagadorTipo      String?   // ADMIN_FINCAS | PRESIDENTE | PROPIETARIOS
+  pagadorId        String?   // userId (cuando es individual)
+  metodo           String?   // CUENTA_COMUNIDAD | TRANSFERENCIA | TARJETA | OTROS
+  notas            String?
+  fechaEmision     DateTime  @default(now())
+  fechaVencimiento DateTime
+  fechaPago        DateTime?
+  movimientoId    String?   // si se registró un GASTO en cuenta comunidad
+
+  @@unique([comunidadId, periodo])
+  @@index([estado])
+  @@index([fechaVencimiento])
 }
 
 model Vivienda {
@@ -131,8 +173,9 @@ model Vivienda {
   planta        String?
   coeficiente   Float     @default(1.0) // % de participación
 
-  miembros MiembroComunidad[]
-  cuotas   Cuota[]
+  miembros             MiembroComunidad[]
+  cuotas               Cuota[]
+  expedientesMorosidad ExpedienteMorosidad[]
 
   @@unique([comunidadId, identificador])
 }
@@ -155,20 +198,23 @@ model MiembroComunidad {
 }
 
 model Incidencia {
-  id            String   @id @default(cuid())
-  comunidadId   String
-  creadorId     String
-  categoria     String
-  titulo        String
-  descripcion   String
-  ubicacion     String?
-  estado        String   @default("PENDIENTE")
-  motivoRechazo String?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id                  String   @id @default(cuid())
+  comunidadId         String
+  creadorId           String
+  categoria           String
+  titulo              String
+  descripcion         String
+  ubicacion           String?
+  estado              String   @default("PENDIENTE")
+  motivoRechazo       String?
+  proveedorAsignadoId String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
 
-  comunidad Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
-  creador   Usuario   @relation("IncidenciaCreador", fields: [creadorId], references: [id])
+  comunidad         Comunidad              @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  creador           Usuario                @relation("IncidenciaCreador", fields: [creadorId], references: [id])
+  proveedorAsignado Proveedor?             @relation("IncidenciaProveedor", fields: [proveedorAsignadoId], references: [id])
+  presupuestos      PresupuestoProveedor[]
 }
 
 model Reunion {
@@ -187,6 +233,8 @@ model Reunion {
   segundaConvocatoria DateTime?
   cuorum1             String? // p.ej. "mayoría coeficientes"
   cuorum2             String? // p.ej. "presentes"
+  cancelada           Boolean   @default(false)
+  motivoCancelacion   String?
   createdAt           DateTime  @default(now())
 
   comunidad  Comunidad  @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
@@ -586,6 +634,8 @@ model ZonaComun {
   nombre       String // "Sala común", "Piscina"...
   descripcion  String?
   capacidad    Int      @default(1)
+  personasMin  Int      @default(1)
+  personasMax  Int      @default(10)
   duracionMin  Int      @default(60) // duración por slot
   horaApertura String   @default("08:00")
   horaCierre   String   @default("22:00")
@@ -602,6 +652,7 @@ model Reserva {
   usuarioId String
   inicio    DateTime
   fin       DateTime
+  personas  Int      @default(1)
   estado    String   @default("CONFIRMADA") // CONFIRMADA | CANCELADA
   createdAt DateTime @default(now())
 
@@ -705,6 +756,79 @@ model AccesoQR {
 }
 
 // ============================================================
+// Admin Fincas — Gestión profesional multi-comunidad
+// ============================================================
+
+model AdminComunidad {
+  id            String   @id @default(cuid())
+  adminId       String
+  comunidadId   String
+  permisos      String   @default("ALL")
+  asignadoDesde DateTime @default(now())
+  activo        Boolean  @default(true)
+
+  admin     Usuario   @relation("AdminUsuario", fields: [adminId], references: [id], onDelete: Cascade)
+  comunidad Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+
+  @@unique([adminId, comunidadId])
+}
+
+model Proveedor {
+  id           String   @id @default(cuid())
+  adminId      String? // Propietario en el catálogo del administrador de fincas
+  comunidadId  String? // Si está vinculado solo a una comunidad concreta
+  nombre       String
+  nif          String?
+  especialidad String
+  telefono     String?
+  email        String?
+  direccion    String?
+  notas        String?
+  activo       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  admin        Usuario?               @relation("AdminProveedor", fields: [adminId], references: [id], onDelete: SetNull)
+  comunidad    Comunidad?             @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  presupuestos PresupuestoProveedor[]
+  incidenciasAsignadas Incidencia[]   @relation("IncidenciaProveedor")
+
+  @@index([adminId])
+  @@index([comunidadId])
+}
+
+model PresupuestoProveedor {
+  id           String   @id @default(cuid())
+  proveedorId  String
+  incidenciaId String?
+  descripcion  String
+  importe      Float
+  estado       String   @default("PENDIENTE")
+  archivoPath  String?
+  fecha        DateTime @default(now())
+  createdAt    DateTime @default(now())
+
+  proveedor  Proveedor   @relation(fields: [proveedorId], references: [id], onDelete: Cascade)
+  incidencia Incidencia? @relation(fields: [incidenciaId], references: [id])
+}
+
+model ExpedienteMorosidad {
+  id           String   @id @default(cuid())
+  comunidadId  String
+  viviendaId   String
+  fase         String   @default("AVISO")
+  deudaTotal   Float
+  notas        String?
+  ultimaAccion DateTime @default(now())
+  cerrado      Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  comunidad Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  vivienda  Vivienda  @relation(fields: [viviendaId], references: [id], onDelete: Cascade)
+
+  @@index([comunidadId, cerrado])
+}
+
+// ============================================================
 // Panel de administración global (super-admin)
 // ============================================================
 
@@ -731,4 +855,40 @@ model AnuncioGlobal {
   importante Boolean  @default(false)
   activo     Boolean  @default(true)
   createdAt  DateTime @default(now())
+}
+
+// ============================================================
+// Mensajes administrador <-> usuario / presidente
+// ============================================================
+
+model MensajeAdmin {
+  id          String   @id @default(cuid())
+  comunidadId String
+  adminId     String
+  usuarioId   String
+  remitente   String   // ADMIN | USUARIO
+  asunto      String?
+  contenido   String
+  leido       Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  comunidad Comunidad @relation(fields: [comunidadId], references: [id], onDelete: Cascade)
+  admin     Usuario   @relation("MensajeAdminAdmin", fields: [adminId], references: [id], onDelete: Cascade)
+  usuario   Usuario   @relation("MensajeAdminUsuario", fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@index([comunidadId, adminId, usuarioId])
+  @@index([createdAt])
+}
+
+
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  usuarioId String
+  tokenHash String   @unique
+  expiraEn  DateTime
+  usado     Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([usuarioId])
 }

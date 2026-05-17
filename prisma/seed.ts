@@ -29,8 +29,11 @@ async function main() {
       data: {
         nombre: 'Residencial El Roble',
         cif: 'H12345678',
-        direccion: 'C/ del Roble 12',
+        direccion: 'C/ del Roble',
+        numero: '12',
         ciudad: 'Madrid',
+        provincia: 'Madrid',
+        pais: 'España',
         cp: '28001',
         cuenta: { create: { saldoInicial: 5000 } },
         viviendas: {
@@ -219,10 +222,100 @@ async function main() {
     });
   }
 
+  // ============ ADMINISTRADOR DE FINCAS ============
+  const admin = await prisma.usuario.upsert({
+    where: { email: 'admin@fincas.com' },
+    update: { rolGlobal: 'ADMIN_FINCAS' },
+    create: {
+      email: 'admin@fincas.com',
+      nombre: 'Carlos Administrador',
+      telefono: '600000099',
+      passwordHash: hash,
+      rolGlobal: 'ADMIN_FINCAS',
+    },
+  });
+
+  let com2 = await prisma.comunidad.findFirst({ where: { nombre: 'Jardines del Parque' } });
+  if (!com2) {
+    com2 = await prisma.comunidad.create({
+      data: {
+        nombre: 'Jardines del Parque',
+        cif: 'H87654321',
+        direccion: 'Av. del Parque',
+        numero: '45',
+        ciudad: 'Madrid',
+        provincia: 'Madrid',
+        pais: 'España',
+        cp: '28005',
+        cuenta: { create: { saldoInicial: 8000 } },
+        viviendas: {
+          create: [
+            { identificador: 'Bajo A', portal: 'Único', planta: 'Bajo', coeficiente: 20 },
+            { identificador: 'Bajo B', portal: 'Único', planta: 'Bajo', coeficiente: 20 },
+            { identificador: '1ºA', portal: 'Único', planta: '1', coeficiente: 20 },
+            { identificador: '1ºB', portal: 'Único', planta: '1', coeficiente: 20 },
+            { identificador: '2ºA', portal: 'Único', planta: '2', coeficiente: 20 },
+          ],
+        },
+      },
+    });
+    const v2 = await prisma.vivienda.findMany({ where: { comunidadId: com2.id } });
+    const venc = new Date(); venc.setDate(venc.getDate() - 30);
+    await prisma.cuota.create({
+      data: {
+        comunidadId: com2.id,
+        viviendaId: v2[0].id,
+        origen: 'ORDINARIA',
+        concepto: 'Cuota mensual atrasada',
+        importe: 80,
+        fechaEmision: new Date(venc.getTime() - 15 * 86400000),
+        fechaVencimiento: venc,
+        estado: 'VENCIDA',
+      },
+    });
+    await prisma.incidencia.create({
+      data: {
+        comunidadId: com2.id,
+        creadorId: admin.id,
+        categoria: 'JARDINERIA',
+        titulo: 'Riego automático averiado',
+        descripcion: 'El sistema de riego no se activa.',
+        estado: 'PENDIENTE',
+      },
+    });
+  }
+
+  await prisma.adminComunidad.upsert({
+    where: { adminId_comunidadId: { adminId: admin.id, comunidadId: com.id } },
+    update: { activo: true },
+    create: { adminId: admin.id, comunidadId: com.id, activo: true, permisos: 'ALL' },
+  });
+  await prisma.adminComunidad.upsert({
+    where: { adminId_comunidadId: { adminId: admin.id, comunidadId: com2.id } },
+    update: { activo: true },
+    create: { adminId: admin.id, comunidadId: com2.id, activo: true, permisos: 'ALL' },
+  });
+
+  // ============ SUPERADMIN ============
+  await prisma.usuario.upsert({
+    where: { email: 'superadmin@app.com' },
+    update: { rolGlobal: 'SUPERADMIN', esSuperAdmin: true },
+    create: {
+      email: 'superadmin@app.com',
+      nombre: 'Super Admin',
+      telefono: '600000001',
+      passwordHash: hash,
+      rolGlobal: 'SUPERADMIN',
+      esSuperAdmin: true,
+    },
+  });
+
   console.log('✅ Seed completo. Usuarios demo:');
-  console.log('   presi@demo.com / demo1234   (Presidente)');
-  console.log('   tesorero@demo.com / demo1234 (Tesorero)');
-  console.log('   vecina@demo.com / demo1234   (Propietaria)');
+  console.log('   presi@demo.com / demo1234     (Presidente)');
+  console.log('   tesorero@demo.com / demo1234  (Tesorero)');
+  console.log('   vecina@demo.com / demo1234    (Propietaria)');
+  console.log('   admin@fincas.com / demo1234   (Administrador de Fincas)');
+  console.log('   superadmin@app.com / demo1234 (SuperAdmin)');
 }
 
 main()

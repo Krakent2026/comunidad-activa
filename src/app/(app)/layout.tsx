@@ -6,6 +6,16 @@ import { logoutAction } from './actions';
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const u = await requireUser();
+
+  // SUPERADMIN tiene su propio layout
+  if (u.rolGlobal === 'SUPERADMIN') {
+    redirect('/superadmin');
+  }
+  // Admin de fincas tiene su propio layout
+  if (u.rolGlobal === 'ADMIN_FINCAS') {
+    redirect('/admin');
+  }
+
   const m = await getActiveMembership(u.id);
   if (!m) redirect('/onboarding');
 
@@ -26,6 +36,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
           <div className="flex items-center gap-3 text-sm">
             <span className="text-slate-700">{u.name ?? u.email}</span>
+            <a href="/preferencias" className="text-xs px-2 py-1 rounded hover:bg-slate-100 text-slate-600" title="Preferencias">⚙️</a>
             <form action={logoutAction}>
               <button className="btn-secondary text-xs" type="submit">Salir</button>
             </form>
