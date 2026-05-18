@@ -6,6 +6,8 @@ import type { NextAuthConfig } from 'next-auth';
  * usan APIs de Node como bcrypt) está en `auth.ts`.
  */
 export const authConfig = {
+  secret: process.env.AUTH_SECRET ?? process.env.NEXTAUTH_SECRET,
+  trustHost: process.env.AUTH_TRUST_HOST === 'true' || process.env.VERCEL === '1',
   pages: { signIn: '/login' },
   session: { strategy: 'jwt' },
   providers: [],
